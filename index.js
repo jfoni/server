@@ -4,6 +4,7 @@ const mongoose = require("mongoose");
 require("dotenv").config();
 
 const authRoutes = require("./routes/authRoutes");
+const artworkRoutes = require("./routes/artworkRoutes");
 const seedAdmin = require("./src/utils/seedAdmin");
 
 const app = express();
@@ -65,8 +66,9 @@ app.get("/", (req, res) => {
   });
 });
 
-// Auth Routes
+// Auth & Artwork Routes
 app.use("/api/auth", authRoutes);
+app.use("/api/artworks", artworkRoutes);
 
 // For Local Development
 if (process.env.NODE_ENV !== "production") {
