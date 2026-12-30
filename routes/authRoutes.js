@@ -7,8 +7,8 @@ const {
   getMe,
   updateProfile,
   changePassword,
-} = require("../controllers/authController");
-const { verifyToken } = require("../middleware/auth");
+} = require("../src/controllers/authController");
+const { verifyToken } = require("../src/middleware/auth");
 
 router.post("/register", register);
 router.post("/login", login);
