@@ -3,6 +3,9 @@ const cors = require("cors");
 const mongoose = require("mongoose");
 require("dotenv").config();
 
+const authRoutes = require("./routes/authRoutes");
+const seedAdmin = require("./src/utils/seedAdmin");
+
 const app = express();
 const PORT = process.env.PORT || 5000;
 
@@ -17,8 +20,10 @@ app.use(
     origin: function (origin, callback) {
       if (!origin || allowedOrigins.includes(origin)) {
         callback(null, true);
-      } else {
+      } else if (process.env.NODE_ENV !== "production") {
         callback(null, true);
+      } else {
+        callback(new Error("Not allowed by CORS"));
       }
     },
     credentials: true,
@@ -27,14 +32,21 @@ app.use(
 
 app.use(express.json());
 
-// MongoDB Connection
+// MongoDB Connection + One-time Admin Seed
 let isConnected = false;
+let adminSeeded = false;
+
 const connectDB = async () => {
-  if (isConnected) return;
+  if (isConnected && mongoose.connection.readyState === 1) return;
   try {
     await mongoose.connect(process.env.MONGODB_URI);
     isConnected = true;
     console.log("MongoDB connected successfully!");
+
+    if (!adminSeeded) {
+      adminSeeded = true;
+      await seedAdmin();
+    }
   } catch (error) {
     console.error("MongoDB connection error:", error.message);
   }
@@ -53,10 +65,15 @@ app.get("/", (req, res) => {
   });
 });
 
+// Auth Routes
+app.use("/api/auth", authRoutes);
+
 // For Local Development
 if (process.env.NODE_ENV !== "production") {
-  app.listen(PORT, () => {
-    console.log(`Server running on http://localhost:${PORT}`);
+  connectDB().then(() => {
+    app.listen(PORT, () => {
+      console.log(`Server running on http://localhost:${PORT}`);
+    });
   });
 }
 
