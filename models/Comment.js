@@ -2,18 +2,18 @@ const mongoose = require("mongoose");
 
 const commentSchema = new mongoose.Schema(
   {
-    artworkId: {
+    artwork: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Artwork",
       required: true,
       index: true,
     },
-    userId: {
+    user: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: true,
     },
-    comment: {
+    text: {
       type: String,
       required: true,
       trim: true,

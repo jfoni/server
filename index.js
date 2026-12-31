@@ -6,6 +6,7 @@ require("dotenv").config();
 const authRoutes = require("./routes/authRoutes");
 const artworkRoutes = require("./routes/artworkRoutes");
 const paymentRoutes = require("./routes/paymentRoutes");
+const commentRoutes = require("./routes/commentRoutes");
 const seedAdmin = require("./src/utils/seedAdmin");
 
 const app = express();
@@ -67,10 +68,11 @@ app.get("/", (req, res) => {
   });
 });
 
-// Auth, Artwork & Payment Routes
+// Auth, Artwork, Payment & Comment Routes
 app.use("/api/auth", authRoutes);
 app.use("/api/artworks", artworkRoutes);
 app.use("/api/payments", paymentRoutes);
+app.use("/api/comments", commentRoutes);
 
 // For Local Development
 if (process.env.NODE_ENV !== "production") {
