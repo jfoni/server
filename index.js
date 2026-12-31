@@ -7,6 +7,7 @@ const authRoutes = require("./routes/authRoutes");
 const artworkRoutes = require("./routes/artworkRoutes");
 const paymentRoutes = require("./routes/paymentRoutes");
 const commentRoutes = require("./routes/commentRoutes");
+const adminRoutes = require("./routes/adminRoutes");
 const seedAdmin = require("./src/utils/seedAdmin");
 
 const app = express();
@@ -68,11 +69,12 @@ app.get("/", (req, res) => {
   });
 });
 
-// Auth, Artwork, Payment & Comment Routes
+// Auth, Artwork, Payment, Comment & Admin Routes
 app.use("/api/auth", authRoutes);
 app.use("/api/artworks", artworkRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/comments", commentRoutes);
+app.use("/api/admin", adminRoutes);
 
 // For Local Development
 if (process.env.NODE_ENV !== "production") {

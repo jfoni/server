@@ -2,52 +2,22 @@ const mongoose = require("mongoose");
 
 const transactionSchema = new mongoose.Schema(
   {
-    type: {
-      type: String,
-      enum: ["purchase", "subscription", "publishing_fee"],
-      required: true,
-    },
-    userId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      required: true,
-    },
-    artistId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      default: null,
-    },
-    artworkId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Artwork",
-      default: null,
-    },
-    subscriptionTier: {
-      type: String,
-      enum: ["free", "pro", "premium", null],
-      default: null,
-    },
-    amount: {
-      type: Number,
-      required: true,
-      min: 0,
-    },
-    currency: {
-      type: String,
-      default: "usd",
-    },
-    stripeSessionId: {
-      type: String,
-      default: "",
-      index: true,
-    },
-    status: {
-      type: String,
-      enum: ["pending", "completed", "failed"],
-      default: "pending",
-    },
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    artistId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    artworkId: { type: mongoose.Schema.Types.ObjectId, ref: "Artwork", default: null },
+    type: { type: String, enum: ["purchase", "subscription"], required: true },
+    tier: { type: String, default: null },
+    amount: { type: Number, required: true },
+    transactionId: { type: String, unique: true, sparse: true },
+    stripeSessionId: { type: String, unique: true, sparse: true },
+    status: { type: String, default: "completed" },
   },
   { timestamps: true }
+);
+
+transactionSchema.index(
+  { artworkId: 1 },
+  { unique: true, partialFilterExpression: { type: "purchase", artworkId: { $ne: null } } }
 );
 
 module.exports = mongoose.model("Transaction", transactionSchema);

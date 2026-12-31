@@ -23,8 +23,84 @@ const TIER_PRICES = {
   premium: 19.99,
 };
 
-// POST /api/payments/subscription-checkout
-router.post("/subscription-checkout", verifyToken, async (req, res) => {
+const ARTWORK_POPULATE_FIELDS =
+  "title image imageUrl images price category status artist";
+
+function getSchemaPaths() {
+  return Transaction.schema?.paths || {};
+}
+
+function applySafePopulate(query, fields = {}) {
+  const schemaPaths = getSchemaPaths();
+  let q = query;
+
+  if (schemaPaths.user && fields.user) {
+    q = q.populate("user", fields.user);
+  }
+  if (schemaPaths.userId && fields.userId) {
+    q = q.populate("userId", fields.userId);
+  }
+  if (schemaPaths.buyerId && fields.buyerId) {
+    q = q.populate("buyerId", fields.buyerId);
+  }
+  if (schemaPaths.artist && fields.artist) {
+    q = q.populate("artist", fields.artist);
+  }
+  if (schemaPaths.artistId && fields.artistId) {
+    q = q.populate("artistId", fields.artistId);
+  }
+  if (schemaPaths.artwork && fields.artwork) {
+    q = q.populate("artwork", fields.artwork);
+  }
+  if (schemaPaths.artworkId && fields.artworkId) {
+    q = q.populate("artworkId", fields.artworkId);
+  }
+
+  return q;
+}
+
+function buildBuyerFilter(userId) {
+  const paths = getSchemaPaths();
+  const clauses = [];
+  if (paths.userId) clauses.push({ userId });
+  if (paths.user) clauses.push({ user: userId });
+  if (paths.buyerId) clauses.push({ buyerId: userId });
+  return clauses.length ? { $or: clauses } : { $or: [{ userId }, { user: userId }] };
+}
+
+function buildArtistFilter(userId) {
+  const paths = getSchemaPaths();
+  const clauses = [];
+  if (paths.artistId) clauses.push({ artistId: userId });
+  if (paths.artist) clauses.push({ artist: userId });
+  return clauses.length ? { $or: clauses } : { artistId: userId };
+}
+
+function attachNormalizedRefs(transactions = []) {
+  return transactions.map((tx) => {
+    const artwork =
+      tx.artwork && typeof tx.artwork === "object"
+        ? tx.artwork
+        : tx.artworkId && typeof tx.artworkId === "object"
+        ? tx.artworkId
+        : tx.artwork || tx.artworkId || null;
+
+    const artist =
+      tx.artist && typeof tx.artist === "object"
+        ? tx.artist
+        : tx.artistId && typeof tx.artistId === "object"
+        ? tx.artistId
+        : tx.artist || tx.artistId || null;
+
+    return {
+      ...tx,
+      artwork,
+      artist,
+    };
+  });
+}
+
+async function createSubscriptionSession(req, res) {
   try {
     const { tier } = req.body;
     if (!["pro", "premium"].includes(tier)) {
@@ -33,7 +109,6 @@ router.post("/subscription-checkout", verifyToken, async (req, res) => {
     const price = TIER_PRICES[tier];
 
     const session = await stripe.checkout.sessions.create({
-      payment_method_types: ["card"],
       mode: "payment",
       line_items: [
         {
@@ -56,25 +131,30 @@ router.post("/subscription-checkout", verifyToken, async (req, res) => {
 
     res.json({ url: session.url });
   } catch (err) {
+    console.error("Subscription checkout error:", err);
     res.status(500).json({ message: err.message });
   }
-});
+}
 
-// POST /api/payments/artwork-checkout
-router.post("/artwork-checkout", verifyToken, async (req, res) => {
+async function createArtworkCheckoutSession(req, res) {
   try {
-    const { artworkId } = req.body;
+    const artworkId = req.body.artworkId || req.body.id;
     const [user, artwork] = await Promise.all([
       User.findById(req.user._id),
       Artwork.findById(artworkId),
     ]);
 
-    if (!artwork) return res.status(404).json({ message: "Artwork not found" });
+    if (!artwork) {
+      return res.status(404).json({ message: "Artwork not found" });
+    }
 
-    // Check subscription purchase limit (handles both purchasedCount & purchasesCount)
-    const tier = user.subscriptionTier || "free";
+    if (artwork.status === "sold") {
+      return res.status(409).json({ message: "This artwork is already sold." });
+    }
+
+    const tier = user?.subscriptionTier || "free";
     const limit = TIER_LIMITS[tier] ?? 3;
-    const currentCount = user.purchasedCount ?? user.purchasesCount ?? 0;
+    const currentCount = user?.purchasedCount ?? user?.purchasesCount ?? 0;
 
     if (currentCount >= limit) {
       return res.status(403).json({
@@ -82,8 +162,12 @@ router.post("/artwork-checkout", verifyToken, async (req, res) => {
       });
     }
 
+    const previewImage =
+      artwork.image ||
+      artwork.imageUrl ||
+      (Array.isArray(artwork.images) ? artwork.images[0] : "");
+
     const session = await stripe.checkout.sessions.create({
-      payment_method_types: ["card"],
       mode: "payment",
       line_items: [
         {
@@ -91,7 +175,7 @@ router.post("/artwork-checkout", verifyToken, async (req, res) => {
             currency: "usd",
             product_data: {
               name: artwork.title,
-              images: artwork.image ? [artwork.image] : [],
+              images: previewImage ? [previewImage] : [],
             },
             unit_amount: Math.round(Number(artwork.price) * 100),
           },
@@ -104,83 +188,219 @@ router.post("/artwork-checkout", verifyToken, async (req, res) => {
         artworkId: artwork._id.toString(),
         artistId: artwork.artist?.toString() || "",
       },
-      success_url: `${CLIENT_URL}/dashboard/user?purchase_success=true&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${CLIENT_URL}/artworks/${artwork._id}`,
+      success_url: `${CLIENT_URL}/artworks/${artwork._id}?payment=success&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${CLIENT_URL}/artworks/${artwork._id}?payment=cancelled`,
     });
 
     res.json({ url: session.url });
   } catch (err) {
+    console.error("Artwork checkout error:", err);
     res.status(500).json({ message: err.message });
   }
-});
+}
 
-// POST /api/payments/confirm-session
-router.post("/confirm-session", verifyToken, async (req, res) => {
+async function confirmSessionHandler(req, res) {
   try {
-    const { sessionId } = req.body;
-    if (!sessionId) return res.status(400).json({ message: "Missing sessionId" });
+    const sessionId = req.body.sessionId || req.body.session_id;
+    if (!sessionId) {
+      return res.status(400).json({ message: "Missing sessionId" });
+    }
 
-    const existing = await Transaction.findOne({ transactionId: sessionId });
-    if (existing) return res.json({ alreadyProcessed: true, transaction: existing });
+    const existing = await Transaction.findOne({
+      $or: [{ transactionId: sessionId }, { stripeSessionId: sessionId }],
+    });
+    if (existing) {
+      if (existing.artworkId) {
+        await Artwork.findByIdAndUpdate(existing.artworkId, { status: "sold" });
+      }
+      return res.json({ alreadyProcessed: true, transaction: existing });
+    }
 
     const session = await stripe.checkout.sessions.retrieve(sessionId);
     if (session.payment_status !== "paid") {
       return res.status(400).json({ message: "Payment not completed" });
     }
 
-    const { type, userId, tier, artworkId, artistId } = session.metadata;
+    const { type, userId, tier, artworkId, artistId } = session.metadata || {};
+    if (userId && userId !== req.user._id.toString()) {
+      return res
+        .status(403)
+        .json({ message: "Session does not belong to this user" });
+    }
+
     const amount = (session.amount_total || 0) / 100;
+    const paths = getSchemaPaths();
 
     if (type === "subscription") {
       await User.findByIdAndUpdate(userId, { subscriptionTier: tier });
-      const tx = await Transaction.create({
-        transactionId: sessionId,
-        type: "subscription",
-        user: userId,
-        amount,
-      });
-      return res.json({ success: true, transaction: tx });
+      try {
+        const payload = {
+          userId,
+          type: "subscription",
+          tier,
+          amount,
+          transactionId: sessionId,
+          stripeSessionId: sessionId,
+          status: "completed",
+        };
+        if (paths.user) payload.user = userId;
+        const tx = await Transaction.create(payload);
+        return res.json({ success: true, transaction: tx });
+      } catch (err) {
+        if (err?.code === 11000) {
+          const dup = await Transaction.findOne({
+            $or: [{ transactionId: sessionId }, { stripeSessionId: sessionId }],
+          });
+          return res.json({ alreadyProcessed: true, transaction: dup });
+        }
+        throw err;
+      }
     }
 
     if (type === "purchase") {
-      await User.findByIdAndUpdate(userId, {
-        $inc: { purchasedCount: 1 },
-      });
-      await Artwork.findByIdAndUpdate(artworkId, { status: "Sold" });
-      const tx = await Transaction.create({
-        transactionId: sessionId,
+      const existingPurchase = await Transaction.findOne({
+        artworkId,
         type: "purchase",
-        user: userId,
-        artist: artistId || null,
-        artwork: artworkId,
-        amount,
       });
-      return res.json({ success: true, transaction: tx });
+      if (existingPurchase) {
+        await Artwork.findByIdAndUpdate(artworkId, { status: "sold" });
+        return res.json({ alreadyProcessed: true, transaction: existingPurchase });
+      }
+
+      try {
+        const payload = {
+          userId,
+          artistId: artistId || null,
+          artworkId,
+          type: "purchase",
+          amount,
+          transactionId: sessionId,
+          stripeSessionId: sessionId,
+          status: "completed",
+        };
+        if (paths.user) payload.user = userId;
+        if (paths.buyerId) payload.buyerId = userId;
+        if (paths.artist && artistId) payload.artist = artistId;
+        if (paths.artwork && artworkId) payload.artwork = artworkId;
+
+        const tx = await Transaction.create(payload);
+
+        await Promise.all([
+          User.findByIdAndUpdate(userId, { $inc: { purchasedCount: 1 } }),
+          Artwork.findByIdAndUpdate(artworkId, { status: "sold" }),
+        ]);
+
+        return res.json({ success: true, transaction: tx });
+      } catch (err) {
+        if (err?.code === 11000) {
+          const dup = await Transaction.findOne({
+            $or: [
+              { artworkId, type: "purchase" },
+              { transactionId: sessionId },
+              { stripeSessionId: sessionId },
+            ],
+          });
+          await Artwork.findByIdAndUpdate(artworkId, { status: "sold" });
+          return res.json({ alreadyProcessed: true, transaction: dup });
+        }
+        throw err;
+      }
     }
 
     res.status(400).json({ message: "Unknown payment type" });
   } catch (err) {
+    console.error("Confirm session error:", err);
+    res.status(500).json({ message: err.message });
+  }
+}
+
+router.post("/subscription-checkout", verifyToken, createSubscriptionSession);
+router.post("/checkout-subscription", verifyToken, createSubscriptionSession);
+router.post("/artwork-checkout", verifyToken, createArtworkCheckoutSession);
+router.post("/checkout-artwork", verifyToken, createArtworkCheckoutSession);
+
+router.post("/confirm-session", verifyToken, confirmSessionHandler);
+router.post("/verify-session", verifyToken, confirmSessionHandler);
+
+router.get("/my-purchases", verifyToken, async (req, res) => {
+  try {
+    const query = applySafePopulate(
+      Transaction.find({
+        ...buildBuyerFilter(req.user._id),
+        type: "purchase",
+      }).sort({ createdAt: -1 }),
+      {
+        artist: "name email",
+        artistId: "name email",
+        artwork: ARTWORK_POPULATE_FIELDS,
+        artworkId: ARTWORK_POPULATE_FIELDS,
+      }
+    );
+
+    const rawTransactions = await query.lean();
+    const transactions = attachNormalizedRefs(rawTransactions);
+    res.json({ transactions, purchases: transactions });
+  } catch (err) {
+    console.error("GET /my-purchases error:", err);
     res.status(500).json({ message: err.message });
   }
 });
 
-// GET /api/payments/transactions
+router.get("/my-sales", verifyToken, async (req, res) => {
+  try {
+    const query = applySafePopulate(
+      Transaction.find({
+        ...buildArtistFilter(req.user._id),
+        type: "purchase",
+      }).sort({ createdAt: -1 }),
+      {
+        user: "name email",
+        userId: "name email",
+        buyerId: "name email",
+        artwork: ARTWORK_POPULATE_FIELDS,
+        artworkId: ARTWORK_POPULATE_FIELDS,
+      }
+    );
+
+    const rawTransactions = await query.lean();
+    const transactions = attachNormalizedRefs(rawTransactions);
+    res.json({ transactions, sales: transactions });
+  } catch (err) {
+    console.error("GET /my-sales error:", err);
+    res.status(500).json({ message: err.message });
+  }
+});
+
 router.get("/transactions", verifyToken, async (req, res) => {
   try {
     let filter = {};
     if (req.user.role === "user") {
-      filter = { user: req.user._id };
+      filter = buildBuyerFilter(req.user._id);
     } else if (req.user.role === "artist") {
-      filter = { artist: req.user._id, type: "purchase" };
+      filter = {
+        ...buildArtistFilter(req.user._id),
+        type: "purchase",
+      };
     }
-    const transactions = await Transaction.find(filter)
-      .populate("user", "name email")
-      .populate("artist", "name email")
-      .populate("artwork", "title image price category")
-      .sort({ createdAt: -1 });
 
+    const query = applySafePopulate(
+      Transaction.find(filter).sort({ createdAt: -1 }),
+      {
+        user: "name email",
+        userId: "name email",
+        buyerId: "name email",
+        artist: "name email",
+        artistId: "name email",
+        artwork: ARTWORK_POPULATE_FIELDS,
+        artworkId: ARTWORK_POPULATE_FIELDS,
+      }
+    );
+
+    const rawTransactions = await query.lean();
+    const transactions = attachNormalizedRefs(rawTransactions);
     res.json({ transactions });
   } catch (err) {
+    console.error("GET /transactions error:", err);
     res.status(500).json({ message: err.message });
   }
 });
