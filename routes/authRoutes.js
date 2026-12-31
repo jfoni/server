@@ -1,31 +1,22 @@
 const express = require("express");
 const router = express.Router();
 const {
-  getArtworks,
-  getArtworkById,
-  getTopArtists,
-  getCategoryCounts,
-  createArtwork,
-  updateArtwork,
-  deleteArtwork,
-} = require("../src/controllers/artworkController");
+  register,
+  login,
+  googleAuth,
+  logout,
+  getMe,
+  updateProfile,
+  changePassword,
+} = require("../src/controllers/authController");
 const { verifyToken } = require("../src/middleware/auth");
 
-const authorizeArtistOrAdmin = (req, res, next) => {
-  if (!req.user || !["artist", "admin"].includes(req.user.role)) {
-    return res
-      .status(403)
-      .json({ message: "Only artists or admins can manage artworks" });
-  }
-  next();
-};
-
-router.get("/", getArtworks);
-router.get("/top-artists", getTopArtists);
-router.get("/category-counts", getCategoryCounts);
-router.get("/:id", getArtworkById);
-router.post("/", verifyToken, authorizeArtistOrAdmin, createArtwork);
-router.patch("/:id", verifyToken, authorizeArtistOrAdmin, updateArtwork);
-router.delete("/:id", verifyToken, authorizeArtistOrAdmin, deleteArtwork);
+router.post("/register", register);
+router.post("/login", login);
+router.post("/google", googleAuth);
+router.post("/logout", logout);
+router.get("/me", verifyToken, getMe);
+router.patch("/profile", verifyToken, updateProfile);
+router.patch("/password", verifyToken, changePassword);
 
 module.exports = router;

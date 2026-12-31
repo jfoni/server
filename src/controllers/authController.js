@@ -128,6 +128,16 @@ exports.googleAuth = async (req, res) => {
   }
 };
 
+// POST /api/auth/logout
+exports.logout = async (_req, res) => {
+  res.clearCookie("token", {
+    httpOnly: true,
+    sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+    secure: process.env.NODE_ENV === "production",
+  });
+  return res.json({ message: "Logged out successfully" });
+};
+
 // GET /api/auth/me
 exports.getMe = async (req, res) => {
   try {
