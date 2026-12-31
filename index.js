@@ -16,6 +16,8 @@ const PORT = process.env.PORT || 5000;
 // CORS configuration (Works for both Localhost & Vercel)
 const allowedOrigins = [
   "http://localhost:3000",
+  "https://client-5hx3.vercel.app",
+  "https://client-dnsx.vercel.app",
   process.env.CLIENT_URL,
 ].filter(Boolean);
 
@@ -31,6 +33,8 @@ app.use(
       }
     },
     credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
   })
 );
 
